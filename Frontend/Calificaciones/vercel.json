@@ -1,6 +1,6 @@
 {
     "rewrites": [
-        { "source": "/api/:path*", "destination": "https://proyecto-integrado-ndm6.onrender.com/api/:path*" },
+        { "source": "/api/(.*)", "destination": "https://proyecto-integrado-ndm6.onrender.com/api/$1" },
         { "source": "/(.*)", "destination": "/index.html" }
     ]
 }
