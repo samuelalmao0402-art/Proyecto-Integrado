@@ -1,6 +1,6 @@
 {
     "rewrites": [
-        { "source": "/api/:path*", "destination": "https://NUAM-BACKEND.onrender.com/api/:path*" },
+        { "source": "/api/:path*", "destination": "https://proyecto-integrado-ndm6.onrender.com/api/:path*" },
         { "source": "/(.*)", "destination": "/index.html" }
     ]
 }
