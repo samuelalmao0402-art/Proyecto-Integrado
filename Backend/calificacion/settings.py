@@ -13,8 +13,10 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 from pathlib import Path
 import os
 from datetime import timedelta
-#import dj_database_url
+import dj_database_url
+from dotenv import load_dotenv
 
+load_dotenv()
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -23,12 +25,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-t3j3xbd=-rw0*6zp#%f=j#5v19r3vm)c@*p9#61w66&5!&w_15'
-
+SECRET_KEY = os.environ.get("SECRET_KEY")
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.environ.get("DEBUG", "True").lower() == "true"
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [
+    "localhost",
+    "127.0.0.1",
+]
+# En producción (Render) se agregan los dominios por variable de entorno, separados por coma.
+# Ej: ALLOWED_HOSTS_EXTRA=nuam-backend.onrender.com
+ALLOWED_HOSTS += [h.strip() for h in os.environ.get("ALLOWED_HOSTS_EXTRA", "").split(",") if h.strip()]
+if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+    ALLOWED_HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 
 
 # Application definition
@@ -43,12 +52,15 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework.authtoken',
     'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     'calificacionesapp',
 ]
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -81,6 +93,7 @@ WSGI_APPLICATION = 'calificacion.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.0/ref/settings/#databases
 
+# Desarrollo local: PostgreSQL instalado de manera local en el equipo se toman los datos de conexion de .env
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -92,13 +105,18 @@ DATABASES = {
     }
 }
 
-#DATABASES = {
-    #'default': dj_database_url.config(
-        #default=os.environ.get('DATABASE_URL'),
-        #conn_max_age=600,
-        #ssl_require=True
-    #)
-#}
+# Producción (Neon): si existe DATABASE_URL se usa esa conexión con SSL
+if os.environ.get('DATABASE_URL'):
+    DATABASES['default'] = dj_database_url.config(
+        default=os.environ['DATABASE_URL'],
+        conn_max_age=600,
+        ssl_require=True,
+    )
+
+
+# Referencia para mejoras (respaldo propio y S3).
+# Hoy los respaldos los gestiona Neon (backups automáticos).
+BACKUP_DIR = os.path.join(BASE_DIR, 'backups_db')
 
 
 # Password validation
@@ -107,9 +125,13 @@ DATABASES = {
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+
+        'OPTIONS': {'user_attributes': ('nombre', 'email_inst')},#Options para evitar contraseñas sean parecidas o contengan el nombre del usuario o su correo.
+
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 12},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -122,18 +144,17 @@ AUTH_PASSWORD_VALIDATORS = [
 
 PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
-    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
-    "django.contrib.auth.hashers.Argon2PasswordHasher",
-    "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",
     "django.contrib.auth.hashers.ScryptPasswordHasher",
+    #"django.contrib.auth.hashers.BCryptSHA256PasswordHasher",# Requieren de librerias he instalacion si se quisiera migrar a otro formato de encriptado 
+    #"django.contrib.auth.hashers.Argon2PasswordHasher", # de contraseña instalar la libreria correspondiente (argon2-cffi y bcrypt)
 ]
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.0/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'es-cl'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'America/Santiago'
 
 USE_I18N = True
 
@@ -144,6 +165,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.0/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.0/ref/settings/#default-auto-field
@@ -152,32 +174,91 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.SessionAuthentication', # <- Permite que funcione el X-CSRFToken del HTML
-        'rest_framework_simplejwt.authentication.JWTAuthentication', # <- Correcto para SimpleJWT (opcional si prueban en Postman)
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    'DEFAULT_RENDERER_CLASSES': [
+        'rest_framework.renderers.JSONRenderer',
+    ],
+    # Límite de intentos para mitigar fuerza bruta en login y recuperación 
+    'DEFAULT_THROTTLE_RATES': {
+        'login': '10/min',
+        'recuperacion': '5/min',
+    },
 }
 
 
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
-    'REFRESH_TOKEN_LIFETIME': timedelta(hours=8),
-    'ROTATE_REFRESH_TOKENS': True,
-    'BLACKLIST_AFTER_ROTATION': True,
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),#Volver a poner en 15 minutos 
+    'REFRESH_TOKEN_LIFETIME': timedelta(hours=8),  # Corredor 8 h; el login lo baja a 6 h para Administrador
+    'ROTATE_REFRESH_TOKENS': False,
+    'BLACKLIST_AFTER_ROTATION': False,
     'AUTH_HEADER_TYPES': ('Bearer',),
+    'USER_ID_FIELD': 'id_usuario',
 }
 
 
-AUTH_USER_MODEL = 'calificaciones.Usuario'
+AUTH_USER_MODEL = 'calificacionesapp.Usuario'
 
 LOGIN_URL = '/login/'
 
+# Motor de sesiones guardadas en la base de datos de Django
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
+
+# Expiración de la sesión: 8 h por defecto (el login la ajusta por rol: Admin 6 h, Corredor 8 h).
+SESSION_COOKIE_AGE = 28800
+
+# Protección Anti-XSS (JavaScript no puede leer el id de sesión)
+SESSION_COOKIE_HTTPONLY = True
+
+# Protección contra peticiones cruzadas
+# Strict: el navegador nunca envía las cookies desde otro sitio (anti-CSRF).
+# Funciona porque el frontend llama a /api por el mismo dominio (proxy de Vite en local, rewrite de Vercel en producción).
+SESSION_COOKIE_SAMESITE = "Strict"
+CSRF_COOKIE_SAMESITE = "Strict"
+
+
+# False para desarrollo local en HTTP se cambia a True para produccion en HTTPS
+SESSION_COOKIE_SECURE = False
+CSRF_COOKIE_SECURE = False
 
 CORS_ALLOW_CREDENTIALS = True
+
+# Permitir que React lea la cookie csrftoken de document.cookie para enviarla en la cabecera X-CSRFToken
+CSRF_COOKIE_HTTPONLY = False
 
 # Para desarrollo puedes permitir todos los origenes. 
 # En producción (cuando subas a Vercel), puedes especificar el dominio exacto:
 # CORS_ALLOWED_ORIGINS = ["https://tu-frontend.vercel.app"]
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:3000",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]
+
+# Orígenes extra de producción por variable de entorno, separados por coma.
+# Ej: FRONTEND_ORIGINS=https://nuam-mantenedor.vercel.app
+ORIGENES_EXTRA = [o.strip() for o in os.environ.get("FRONTEND_ORIGINS", "").split(",") if o.strip()]
+CORS_ALLOWED_ORIGINS += ORIGENES_EXTRA
+
+CSRF_TRUSTED_ORIGINS = ORIGENES_EXTRA + [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:8000",
+]
+
+# Para produccion: solo cuando DEBUG=False y el sitio corre bajo HTTPS
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True # Solo se activa para produccion: al estar DEBUG=True este bloque no funciona pero al subirlo DEBUG=False, las cookies viajan solo por HTTPS ideal para produccion 
+    CSRF_COOKIE_SECURE = True
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "True").lower() == "true"
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = "DENY"
